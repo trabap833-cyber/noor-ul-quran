@@ -33,12 +33,14 @@ import {
   ENGLISH_AUDIO_EDITION,
   QARI_EDITIONS,
   URDU_AUDIO_EDITION,
+  cacheAudioInBackground,
   downloadSurahAudioOffline,
   formatBytes,
   isBundledLocalAudio,
   removeSurahAudioOffline,
   resolveAyahAudioUrl,
 } from '../lib/audio';
+import { AutoSyncProgress, subscribeAutoSync } from '../lib/autoOfflineSync';
 
 interface AudioPlayerViewProps {
   t: Translations;
@@ -84,7 +86,12 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
   const [downloading, setDownloading] = useState(false);
   const [dlProgress, setDlProgress] = useState({ done: 0, total: 0, bytes: 0 });
   const [dlError, setDlError] = useState<string | null>(null);
+  const [autoSync, setAutoSync] = useState<AutoSyncProgress | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return subscribeAutoSync((p) => setAutoSync(p));
+  }, []);
 
   // Refs for gapless race-free sequential playback
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -300,6 +307,9 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
       }
       if (resolved.revoke) revokeRef.current = resolved.revoke;
       setAudioSource(resolved.source);
+      if (resolved.source === 'network') {
+        cacheAudioInBackground(editionId, ayah.n);
+      }
 
       if (!audioRef.current) {
         audioRef.current = new Audio();
@@ -816,6 +826,19 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
               <p className="text-xs text-[#991b1b] dark:text-[#fca5a5]">
                 {dlError}
               </p>
+            )}
+
+            {autoSync && autoSync.status === 'syncing' && (
+              <div className="pt-2 border-t border-[#ebf0ed] dark:border-[#19362c] flex items-center justify-between gap-3 text-xs text-[#065f46] dark:text-[#6ee7b7]">
+                <span>
+                  {lang === 'ur'
+                    ? `خودکار آف لائن آڈیو ڈاؤن لوڈ جاری ہے (سورہ ${autoSync.currentSurah || 1} · ${autoSync.audioCompletedSurahs}/114 سورتیں محفوظ)`
+                    : `Auto-downloading offline audio in background (Surah ${autoSync.currentSurah || 1} · ${autoSync.audioCompletedSurahs}/114 saved)`}
+                </span>
+                <span className="tabular-nums font-medium shrink-0">
+                  {formatBytes(autoSync.bytesCached)}
+                </span>
+              </div>
             )}
           </div>
         </section>

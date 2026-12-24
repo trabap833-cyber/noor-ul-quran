@@ -118,6 +118,24 @@ export async function resolveAyahAudioUrl(
   return { url: remoteUrl, source: 'network' };
 }
 
+/** Silently saves a streamed audio file into Cache API so future plays work offline */
+export function cacheAudioInBackground(editionId: string, globalAyah: number): void {
+  if (typeof caches === 'undefined' || !navigator.onLine) return;
+  const remoteUrl = getRemoteAudioUrl(editionId, globalAyah);
+  caches
+    .open(AUDIO_CACHE_NAME)
+    .then(async (cache) => {
+      const exists = await cache.match(remoteUrl);
+      if (!exists) {
+        const res = await fetch(remoteUrl);
+        if (res.ok) await cache.put(remoteUrl, res);
+      }
+    })
+    .catch(() => {
+      // Non-blocking best-effort cache
+    });
+}
+
 export async function downloadSurahAudioOffline(
   surah: SurahFull,
   editionId: string,

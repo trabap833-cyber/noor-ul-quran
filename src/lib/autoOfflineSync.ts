@@ -175,6 +175,17 @@ async function runSyncLoop() {
     let completed = 0;
     let bytesCached = currentProgress.bytesCached || 0;
 
+    emit({
+      status: 'syncing',
+      phase: 'data',
+      completedItems: 0,
+      totalItems: grandTotal,
+      audioCompletedSurahs: currentProgress.audioCompletedSurahs,
+      currentSurah: 0,
+      bytesCached,
+      updatedAt: Date.now(),
+    });
+
     // Phase 1: Cache all Quran text, translations, WBW & search index
     for (const url of dataUrls) {
       if (signal.aborted) return;

@@ -1,0 +1,17 @@
+{
+  "appId": "com.noorulquran.companion",
+  "appName": "Noor-ul-Quran",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#064e3b"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#064e3b"
+    }
+  }
+}

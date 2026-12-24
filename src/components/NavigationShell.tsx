@@ -206,21 +206,43 @@ export const NavigationShell: React.FC<ShellProps> = ({
         </div>
       </header>
 
-      {/* Thin 3px automatic background sync progress line (only visible while syncing) */}
-      {syncProgress?.status === 'syncing' && syncPct < 100 && (
-        <div
-          className="h-[3px] w-full bg-[#dce7e2] dark:bg-[#133329] overflow-hidden"
-          role="progressbar"
-          aria-valuenow={syncPct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <div
-            className="h-full bg-[#065f46] dark:bg-[#d4af37] transition-all duration-300"
-            style={{ width: `${syncPct}%` }}
-          />
-        </div>
-      )}
+      {/* Compact visible automatic offline sync bar (shows only while syncing or paused offline) */}
+      {syncProgress &&
+        (syncProgress.status === 'syncing' ||
+          syncProgress.status === 'paused-offline') && (
+          <div className="bg-[#eaf4ef] dark:bg-[#0f2b22] border-b border-[#cde0d7] dark:border-[#1e4639]">
+            <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-1.5 flex items-center justify-between gap-3 text-[11px] sm:text-xs text-[#0b4a38] dark:text-[#d8ede4]">
+              <span className="truncate">
+                {syncProgress.status === 'paused-offline'
+                  ? lang === 'ur'
+                    ? `آف لائن ڈاؤن لوڈ رکا ہوا ہے (${syncProgress.audioCompletedSurahs}/114 سورتیں محفوظ) — انٹرنیٹ آنے پر خودبخود جاری ہوگا`
+                    : `Offline sync paused (${syncProgress.audioCompletedSurahs}/114 Surahs saved) — resumes automatically`
+                  : syncProgress.phase === 'data'
+                  ? lang === 'ur'
+                    ? `قرآن متن اور ترجمے آف لائن محفوظ ہو رہے ہیں... ${syncPct}%`
+                    : `Saving Quran text & translations offline... ${syncPct}%`
+                  : lang === 'ur'
+                  ? `آف لائن آڈیو ڈاؤن لوڈ جاری ہے (سورہ ${syncProgress.currentSurah} · ${syncProgress.audioCompletedSurahs}/114 مکمل)`
+                  : `Downloading offline audio (Surah ${syncProgress.currentSurah} · ${syncProgress.audioCompletedSurahs}/114 done)`}
+              </span>
+              <span className="tabular-nums font-semibold shrink-0">
+                {syncPct}%
+              </span>
+            </div>
+            <div
+              className="h-[3px] w-full bg-[#cfe0d7] dark:bg-[#193b30] overflow-hidden"
+              role="progressbar"
+              aria-valuenow={syncPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className="h-full bg-[#065f46] dark:bg-[#d4af37] transition-all duration-300"
+                style={{ width: `${syncPct}%` }}
+              />
+            </div>
+          </div>
+        )}
 
       {/* Non-intrusive offline indicator banner */}
       {!isOnline && (
