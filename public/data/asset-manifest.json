@@ -1,0 +1,95 @@
+{
+  "appName": "Noor-ul-Quran (نور القرآن)",
+  "version": "1.0.0",
+  "generatedAt": "2026-12-24",
+  "datasets": [
+    {
+      "id": "quran-uthmani",
+      "title": "Holy Quran — Arabic Uthmani Script",
+      "path": "/data/quran-complete.json",
+      "perSurahPath": "/data/surahs/{surahNumber}.json",
+      "surahs": 114,
+      "ayahs": 6236,
+      "juz": 30,
+      "source": "AlQuran Cloud API / Tanzil Verified Uthmani Text",
+      "bundledOffline": true
+    },
+    {
+      "id": "ur.jalandhry",
+      "title": "Complete Urdu Translation (Maulana Fateh Muhammad Jalandhry)",
+      "path": "/data/quran-complete.json",
+      "ayahs": 6236,
+      "source": "AlQuran Cloud API (ur.jalandhry)",
+      "bundledOffline": true
+    },
+    {
+      "id": "en.sahih",
+      "title": "Complete English Translation (Saheeh International)",
+      "path": "/data/quran-complete.json",
+      "ayahs": 6236,
+      "source": "AlQuran Cloud API (en.sahih)",
+      "bundledOffline": true
+    },
+    {
+      "id": "wbw-ur-en",
+      "title": "Word-by-Word Urdu & English Translations (All 114 Surahs)",
+      "path": "/data/wbw/{surahNumber}.json",
+      "surahs": 114,
+      "source": "Quran.com Foundation API v4",
+      "bundledOffline": true
+    }
+  ],
+  "audioAssets": {
+    "bundledSurahs": [1, 112, 113, 114],
+    "bundledLocalPath": "/audio/{edition}/{globalAyahNumber}.mp3",
+    "bundledEditions": [
+      {
+        "id": "ar.alafasy",
+        "language": "ar",
+        "label": "Mishary Rashid Alafasy",
+        "labelUr": "مشاري راشد العفاسي",
+        "cdnTemplate": "https://cdn.islamic.network/quran/audio/128/ar.alafasy/{ayah}.mp3"
+      },
+      {
+        "id": "ar.husary",
+        "language": "ar",
+        "label": "Mahmoud Khalil Al-Husary",
+        "labelUr": "محمود خليل الحصري",
+        "cdnTemplate": "https://cdn.islamic.network/quran/audio/128/ar.husary/{ayah}.mp3"
+      },
+      {
+        "id": "ar.minshawi",
+        "language": "ar",
+        "label": "Muhammad Siddiq Al-Minshawi",
+        "labelUr": "محمد صديق المنشاوي",
+        "cdnTemplate": "https://cdn.islamic.network/quran/audio/128/ar.minshawi/{ayah}.mp3"
+      },
+      {
+        "id": "ar.mahermuaiqly",
+        "language": "ar",
+        "label": "Maher Al Muaiqly",
+        "labelUr": "ماهر المعيقلي",
+        "cdnTemplate": "https://cdn.islamic.network/quran/audio/128/ar.mahermuaiqly/{ayah}.mp3"
+      },
+      {
+        "id": "ur.khan",
+        "language": "ur",
+        "label": "Shamshad Ali Khan (Urdu Translation)",
+        "labelUr": "شمشاد علی خان (اردو ترجمہ)",
+        "cdnTemplate": "https://cdn.islamic.network/quran/audio/64/ur.khan/{ayah}.mp3"
+      },
+      {
+        "id": "en.walk",
+        "language": "en",
+        "label": "Ibrahim Walk (English Translation)",
+        "labelUr": "ابراہیم واک (انگریزی ترجمہ)",
+        "cdnTemplate": "https://cdn.islamic.network/quran/audio/192/en.walk/{ayah}.mp3"
+      }
+    ],
+    "notes": "Surahs 1, 112, 113, and 114 (66 audio files across Arabic, Urdu, and English) are bundled locally in public/audio/. Remaining Surahs can be downloaded once into the device Cache API via Offline Downloads inside Settings or the Continuous Audio Player and will work offline thereafter. For full standalone Android APK packaging with all 6,236 ayahs bundled locally, copy MP3 folders into android/app/src/main/assets/public/audio/{edition}/{globalAyahNumber}.mp3."
+  },
+  "storage": {
+    "webPwa": "IndexedDB (noor-ul-quran-db) + Service Worker Cache API (noor-quran-data-v1, noor-quran-audio-v1)",
+    "androidNative": "Capacitor SQLite adapter ready via src/lib/storage.ts (automatically persists through Capacitor SQLite plugin when installed on Android; falls back to IndexedDB on web)."
+  }
+}

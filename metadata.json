@@ -1,0 +1,6 @@
+{
+  "name": "Noor-ul-Quran (نور القرآن)",
+  "description": "Complete offline-first Holy Quran and Islamic companion with verified Arabic Uthmani text, Urdu and English translations, separate continuous verse-by-verse audio player, Daily Duas, Tasbeeh counter, Prayer Times, and Qibla compass.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
