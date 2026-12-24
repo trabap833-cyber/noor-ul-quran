@@ -186,8 +186,9 @@ async function runSyncLoop() {
       updatedAt: Date.now(),
     });
 
-    // Phase 1: Cache all Quran text, translations, WBW & search index
-    for (const url of dataUrls) {
+    // Phase 1: Cache all Quran text, translations, WBW & search index in parallel batches
+    const BATCH_SIZE = 8;
+    for (let i = 0; i < dataUrls.length; i += BATCH_SIZE) {
       if (signal.aborted) return;
       if (!navigator.onLine) {
         emit({
@@ -200,31 +201,32 @@ async function runSyncLoop() {
         });
         return;
       }
-      const res = await cacheUrlIfMissing(dataCache, url, signal);
-      bytesCached += res.bytes;
-      completed++;
-      if (completed % 10 === 0 || completed === dataUrls.length) {
-        emit({
-          status: 'syncing',
-          phase: 'data',
-          completedItems: completed,
-          totalItems: grandTotal,
-          audioCompletedSurahs: currentProgress.audioCompletedSurahs,
-          currentSurah: 0,
-          bytesCached,
-          updatedAt: Date.now(),
-        });
-      }
+      const batch = dataUrls.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        batch.map((url) => cacheUrlIfMissing(dataCache, url, signal))
+      );
+      for (const r of results) bytesCached += r.bytes;
+      completed += batch.length;
+      emit({
+        status: 'syncing',
+        phase: 'data',
+        completedItems: completed,
+        totalItems: grandTotal,
+        audioCompletedSurahs: currentProgress.audioCompletedSurahs,
+        currentSurah: 0,
+        bytesCached,
+        updatedAt: Date.now(),
+      });
     }
 
-    // Phase 2: Quietly download & cache Surah Audio (Arabic + Urdu) in priority order
-    // Resumes cleanly from exact missing file!
+    // Phase 2: Download & cache Surah Audio (64kbps Arabic + 64kbps Urdu) in parallel batches of 8
+    // Resumes cleanly from exact missing files!
     let audioSurahsDone = BUNDLED_SURAH_NUMBERS.size;
 
     for (const sNum of surahOrder) {
       if (signal.aborted) return;
       if (!navigator.onLine) {
-        emit({
+        const paused: AutoSyncProgress = {
           status: 'paused-offline',
           phase: 'audio',
           completedItems: completed,
@@ -233,7 +235,9 @@ async function runSyncLoop() {
           currentSurah: sNum,
           bytesCached,
           updatedAt: Date.now(),
-        });
+        };
+        emit(paused);
+        await saveProgressDB(paused);
         return;
       }
 
@@ -242,7 +246,7 @@ async function runSyncLoop() {
 
       for (const ed of editions) {
         let edBytes = 0;
-        for (const ayah of surah.ayahs) {
+        for (let i = 0; i < surah.ayahs.length; i += BATCH_SIZE) {
           if (signal.aborted) return;
           if (!navigator.onLine) {
             const p: AutoSyncProgress = {
@@ -260,34 +264,26 @@ async function runSyncLoop() {
             return;
           }
 
-          const url = getRemoteAudioUrl(ed, ayah.n);
-          const match = await audioCache.match(url);
-          if (!match) {
-            surahHadMissing = true;
-            try {
-              const r = await cacheUrlIfMissing(audioCache, url, signal);
+          const batch = surah.ayahs.slice(i, i + BATCH_SIZE);
+          try {
+            const results = await Promise.all(
+              batch.map(async (ayah) => {
+                const url = getRemoteAudioUrl(ed, ayah.n);
+                const match = await audioCache.match(url);
+                if (match) return { added: false, bytes: 0 };
+                return cacheUrlIfMissing(audioCache, url, signal);
+              })
+            );
+            for (const r of results) {
+              if (r.added) surahHadMissing = true;
               edBytes += r.bytes;
               bytesCached += r.bytes;
-            } catch (err) {
-              if (signal.aborted) return;
-              if (isQuotaError(err)) {
-                const fullState: AutoSyncProgress = {
-                  status: 'storage-full',
-                  phase: 'audio',
-                  completedItems: completed,
-                  totalItems: grandTotal,
-                  audioCompletedSurahs: audioSurahsDone,
-                  currentSurah: sNum,
-                  bytesCached,
-                  updatedAt: Date.now(),
-                };
-                emit(fullState);
-                await saveProgressDB(fullState);
-                return;
-              }
-              // Pause gracefully on network hiccup so online event resumes cleanly
-              const paused: AutoSyncProgress = {
-                status: 'paused-offline',
+            }
+          } catch (err) {
+            if (signal.aborted) return;
+            if (isQuotaError(err)) {
+              const fullState: AutoSyncProgress = {
+                status: 'storage-full',
                 phase: 'audio',
                 completedItems: completed,
                 totalItems: grandTotal,
@@ -296,15 +292,12 @@ async function runSyncLoop() {
                 bytesCached,
                 updatedAt: Date.now(),
               };
-              emit(paused);
-              await saveProgressDB(paused);
+              emit(fullState);
+              await saveProgressDB(fullState);
               return;
             }
-          }
-          completed++;
-          if (completed % 5 === 0) {
-            emit({
-              status: 'syncing',
+            const paused: AutoSyncProgress = {
+              status: 'paused-offline',
               phase: 'audio',
               completedItems: completed,
               totalItems: grandTotal,
@@ -312,8 +305,23 @@ async function runSyncLoop() {
               currentSurah: sNum,
               bytesCached,
               updatedAt: Date.now(),
-            });
+            };
+            emit(paused);
+            await saveProgressDB(paused);
+            return;
           }
+
+          completed += batch.length;
+          emit({
+            status: 'syncing',
+            phase: 'audio',
+            completedItems: completed,
+            totalItems: grandTotal,
+            audioCompletedSurahs: audioSurahsDone,
+            currentSurah: sNum,
+            bytesCached,
+            updatedAt: Date.now(),
+          });
         }
 
         if (surahHadMissing && edBytes > 0) {

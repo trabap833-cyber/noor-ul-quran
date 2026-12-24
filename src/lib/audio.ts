@@ -22,13 +22,13 @@ export const QARI_EDITIONS: Record<QariId, AudioEdition> = {
     id: 'ar.alafasy',
     label: 'Mishary Rashid Alafasy',
     labelUr: 'مشاري راشد العفاسي',
-    cdnBase: 'https://cdn.islamic.network/quran/audio/128/ar.alafasy/',
+    cdnBase: 'https://cdn.islamic.network/quran/audio/64/ar.alafasy/',
   },
   'ar.husary': {
     id: 'ar.husary',
     label: 'Mahmoud Khalil Al-Husary',
     labelUr: 'محمود خليل الحصري',
-    cdnBase: 'https://cdn.islamic.network/quran/audio/128/ar.husary/',
+    cdnBase: 'https://cdn.islamic.network/quran/audio/64/ar.husary/',
   },
   'ar.minshawi': {
     id: 'ar.minshawi',
@@ -40,7 +40,7 @@ export const QARI_EDITIONS: Record<QariId, AudioEdition> = {
     id: 'ar.mahermuaiqly',
     label: 'Maher Al Muaiqly',
     labelUr: 'ماهر المعيقلي',
-    cdnBase: 'https://cdn.islamic.network/quran/audio/128/ar.mahermuaiqly/',
+    cdnBase: 'https://cdn.islamic.network/quran/audio/64/ar.mahermuaiqly/',
   },
 };
 
@@ -150,26 +150,32 @@ export async function downloadSurahAudioOffline(
   let completed = 0;
   let totalBytes = 0;
   const total = surah.ayahs.length;
+  const BATCH_SIZE = 8;
 
-  for (const ayah of surah.ayahs) {
+  for (let i = 0; i < surah.ayahs.length; i += BATCH_SIZE) {
     if (signal?.aborted) {
       throw new DOMException('Download cancelled', 'AbortError');
     }
-    const url = getRemoteAudioUrl(editionId, ayah.n);
-    const existing = await cache.match(url);
-    if (existing) {
-      const blob = await existing.blob();
-      totalBytes += blob.size;
-    } else {
-      const res = await fetch(url, { signal });
-      if (!res.ok) throw new Error(`Audio fetch failed (${res.status})`);
-      const clone = res.clone();
-      const buf = await res.arrayBuffer();
-      totalBytes += buf.byteLength;
-      await cache.put(url, clone);
-    }
-    completed++;
-    onProgress(completed, total, totalBytes);
+    const batch = surah.ayahs.slice(i, i + BATCH_SIZE);
+    await Promise.all(
+      batch.map(async (ayah) => {
+        const url = getRemoteAudioUrl(editionId, ayah.n);
+        const existing = await cache.match(url);
+        if (existing) {
+          const blob = await existing.blob();
+          totalBytes += blob.size;
+        } else {
+          const res = await fetch(url, { signal });
+          if (!res.ok) throw new Error(`Audio fetch failed (${res.status})`);
+          const clone = res.clone();
+          const buf = await res.arrayBuffer();
+          totalBytes += buf.byteLength;
+          await cache.put(url, clone);
+        }
+        completed++;
+        onProgress(completed, total, totalBytes);
+      })
+    );
   }
 
   await saveAudioDownloadRecord({
