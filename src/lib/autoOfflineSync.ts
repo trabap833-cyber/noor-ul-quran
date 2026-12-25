@@ -1,15 +1,15 @@
-import { openDB } from 'idb';
 import {
-  AUDIO_CACHE_NAME,
   BUNDLED_SURAH_NUMBERS,
+  POPULAR_SURAH_NUMBERS,
   URDU_AUDIO_EDITION,
-  getRemoteAudioUrl,
+  downloadSurahAudioOffline,
+  getFullOfflinePackBytes,
+  isFullOfflinePackReady,
 } from './audio';
-import { loadQuranMeta, loadSurah, saveAudioDownloadRecord } from './storage';
+import { isNativeCapacitor } from './platform';
+import { loadAudioDownloadRecords, loadSurah } from './storage';
 
 const DATA_CACHE_NAME = 'noor-quran-data-v1';
-const DB_NAME = 'noor-ul-quran-db';
-const SYNC_STATE_KEY = 'auto-offline-sync-state';
 
 export type AutoSyncStatus =
   | 'idle'
@@ -26,6 +26,7 @@ export interface AutoSyncProgress {
   audioCompletedSurahs: number;
   currentSurah: number;
   bytesCached: number;
+  speedBps: number;
   updatedAt: number;
 }
 
@@ -34,18 +35,19 @@ type Listener = (progress: AutoSyncProgress) => void;
 const listeners = new Set<Listener>();
 let currentProgress: AutoSyncProgress = {
   status: 'idle',
-  phase: 'data',
+  phase: 'done',
   completedItems: 0,
   totalItems: 0,
   audioCompletedSurahs: BUNDLED_SURAH_NUMBERS.size,
   currentSurah: 0,
   bytesCached: 0,
+  speedBps: 0,
   updatedAt: Date.now(),
 };
 
-let running = false;
 let initialized = false;
-let abortController: AbortController | null = null;
+let packRunning = false;
+let activeAbort: AbortController | null = null;
 
 function emit(next: AutoSyncProgress) {
   currentProgress = next;
@@ -62,358 +64,192 @@ export function getAutoSyncProgress(): AutoSyncProgress {
   return currentProgress;
 }
 
-async function saveProgressDB(p: AutoSyncProgress) {
-  try {
-    const db = await openDB(DB_NAME, 1);
-    await db.put('kv', p, SYNC_STATE_KEY);
-  } catch {
-    // ignore
-  }
+export function cancelActiveOfflineDownload(): void {
+  activeAbort?.abort();
 }
 
-async function loadProgressDB(): Promise<AutoSyncProgress | null> {
+async function refreshSavedAudioCount(): Promise<void> {
   try {
-    const db = await openDB(DB_NAME, 1);
-    return ((await db.get('kv', SYNC_STATE_KEY)) as AutoSyncProgress) || null;
-  } catch {
-    return null;
-  }
-}
-
-/** Priority order: beloved & Para 30 Surahs first, then remaining Surahs sequentially */
-function buildSurahPriorityOrder(): number[] {
-  const priority = [
-    36, // Yaseen
-    67, // Al-Mulk
-    55, // Ar-Rahman
-    56, // Al-Waqiah
-    18, // Al-Kahf
-    ...Array.from({ length: 34 }, (_, i) => 78 + i), // 78..111 (Para 30)
-  ];
-  const seen = new Set<number>([...BUNDLED_SURAH_NUMBERS, ...priority]);
-  for (let s = 2; s <= 114; s++) {
-    if (!seen.has(s)) {
-      priority.push(s);
-      seen.add(s);
+    const fullReady = isFullOfflinePackReady();
+    const recs = await loadAudioDownloadRecords();
+    const surahSet = new Set<number>(BUNDLED_SURAH_NUMBERS);
+    let totalBytes = fullReady ? getFullOfflinePackBytes() : 0;
+    for (const r of recs) {
+      surahSet.add(r.surah);
+      totalBytes += r.bytes || 0;
     }
+    emit({
+      ...currentProgress,
+      status: fullReady ? 'complete' : currentProgress.status,
+      audioCompletedSurahs: fullReady ? 114 : surahSet.size,
+      bytesCached: totalBytes,
+      updatedAt: Date.now(),
+    });
+  } catch {
+    // ignore storage errors
   }
-  return priority;
 }
 
-async function cacheUrlIfMissing(
-  cache: Cache,
-  url: string,
-  signal: AbortSignal
-): Promise<{ added: boolean; bytes: number }> {
-  const match = await cache.match(url);
-  if (match) {
-    return { added: false, bytes: 0 };
+/**
+ * Lightweight Web/PWA-only offline text cache.
+ * IMPORTANT:
+ * - On native Capacitor APK, all Quran text/translations/WBW files are ALREADY
+ *   packaged inside the APK on disk — zero startup network requests needed!
+ * - We do NOT auto-download ~830 MB of MP3s on startup, because hammering
+ *   12,472 requests slows down Android WebView and drains mobile data.
+ *   Instead, any Surah the user plays streams instantly and caches itself
+ *   automatically, and users can download favorite Surahs or the Popular
+ *   Surahs Pack on demand with live speed tracking.
+ */
+async function cacheWebCoreDataIfNeeded(): Promise<void> {
+  if (isNativeCapacitor()) return;
+  if (typeof caches === 'undefined' || !navigator.onLine) return;
+
+  try {
+    const cache = await caches.open(DATA_CACHE_NAME);
+    const urls = [
+      '/data/meta.json',
+      '/data/quran-complete.json',
+      '/data/asset-manifest.json',
+    ];
+    for (const u of urls) {
+      const exists = await cache.match(u);
+      if (!exists) {
+        const res = await fetch(u);
+        if (res.ok) await cache.put(u, res);
+      }
+    }
+  } catch {
+    // Silent background enhancement only
   }
-  const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const clone = res.clone();
-  const buf = await res.arrayBuffer();
-  await cache.put(url, clone);
-  return { added: true, bytes: buf.byteLength };
 }
 
-function isQuotaError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const name = (err as { name?: string }).name || '';
-  return name === 'QuotaExceededError';
+export async function startAutoOfflineSync(): Promise<void> {
+  if (initialized) return;
+  initialized = true;
+
+  await refreshSavedAudioCount();
+
+  // Only warm tiny core JSON files on Web/PWA — never stall APK boot
+  if (!isNativeCapacitor()) {
+    window.setTimeout(() => {
+      cacheWebCoreDataIfNeeded().catch(() => {});
+    }, 3000);
+  }
 }
 
-async function runSyncLoop() {
-  if (running) return;
-  if (typeof caches === 'undefined' || typeof fetch === 'undefined') return;
-
+/**
+ * Fast, user-triggered download for a pack of Surahs (default: Yaseen, Mulk,
+ * Ar-Rahman, Al-Waqiah, Al-Kahf) using HTTP/2 CORS-enabled EveryAyah CDN
+ * (64 kbps Arabic + 46 kbps Urdu).
+ */
+export async function downloadSurahPack(
+  surahNumbers: number[] = POPULAR_SURAH_NUMBERS,
+  editions: string[] = ['ar.alafasy', URDU_AUDIO_EDITION.id]
+): Promise<void> {
+  if (packRunning) return;
   if (!navigator.onLine) {
     emit({
       ...currentProgress,
       status: 'paused-offline',
+      phase: 'audio',
       updatedAt: Date.now(),
     });
     return;
   }
 
-  running = true;
-  abortController = new AbortController();
-  const { signal } = abortController;
+  packRunning = true;
+  const controller = new AbortController();
+  activeAbort = controller;
 
   try {
-    // Ask browser to keep offline Quran & audio cache persistent
     if (navigator.storage && typeof navigator.storage.persist === 'function') {
       navigator.storage.persist().catch(() => {});
     }
 
-    const meta = await loadQuranMeta();
-    const dataCache = await caches.open(DATA_CACHE_NAME);
-    const audioCache = await caches.open(AUDIO_CACHE_NAME);
-
-    // Core data URLs: meta + complete search + 114 surahs + 114 wbw = 230 files
-    const dataUrls: string[] = [
-      '/data/meta.json',
-      '/data/quran-complete.json',
-      '/data/asset-manifest.json',
-    ];
-    for (let s = 1; s <= 114; s++) {
-      dataUrls.push(`/data/surahs/${s}.json`);
-      dataUrls.push(`/data/wbw/${s}.json`);
-    }
-
-    const surahOrder = buildSurahPriorityOrder();
-    const qariId = 'ar.alafasy';
-    const editions = [qariId, URDU_AUDIO_EDITION.id];
-
-    // Total audio files across non-bundled Surahs (Arabic + Urdu)
-    const audioTotalFiles = surahOrder.reduce(
-      (sum, sNum) => sum + (meta.surahs[sNum - 1]?.numberOfAyahs || 0) * editions.length,
+    const targets = surahNumbers.filter((n) => !BUNDLED_SURAH_NUMBERS.has(n));
+    const surahs = await Promise.all(targets.map((n) => loadSurah(n)));
+    const grandTotal = surahs.reduce(
+      (sum, s) => sum + s.ayahs.length * editions.length,
       0
     );
-    const grandTotal = dataUrls.length + audioTotalFiles;
 
-    let completed = 0;
-    let bytesCached = currentProgress.bytesCached || 0;
+    let completedBase = 0;
+    let bytesBase = 0;
 
     emit({
+      ...currentProgress,
       status: 'syncing',
-      phase: 'data',
+      phase: 'audio',
       completedItems: 0,
       totalItems: grandTotal,
-      audioCompletedSurahs: currentProgress.audioCompletedSurahs,
-      currentSurah: 0,
-      bytesCached,
+      currentSurah: surahs[0]?.number || 0,
+      bytesCached: 0,
+      speedBps: 0,
       updatedAt: Date.now(),
     });
 
-    // Phase 1: Cache all Quran text, translations, WBW & search index in parallel batches
-    const BATCH_SIZE = 8;
-    for (let i = 0; i < dataUrls.length; i += BATCH_SIZE) {
-      if (signal.aborted) return;
-      if (!navigator.onLine) {
-        emit({
-          ...currentProgress,
-          status: 'paused-offline',
-          totalItems: grandTotal,
-          completedItems: completed,
-          bytesCached,
-          updatedAt: Date.now(),
-        });
-        return;
-      }
-      const batch = dataUrls.slice(i, i + BATCH_SIZE);
-      const results = await Promise.all(
-        batch.map((url) => cacheUrlIfMissing(dataCache, url, signal))
-      );
-      for (const r of results) bytesCached += r.bytes;
-      completed += batch.length;
-      emit({
-        status: 'syncing',
-        phase: 'data',
-        completedItems: completed,
-        totalItems: grandTotal,
-        audioCompletedSurahs: currentProgress.audioCompletedSurahs,
-        currentSurah: 0,
-        bytesCached,
-        updatedAt: Date.now(),
-      });
-    }
-
-    // Phase 2: Download & cache Surah Audio (64kbps Arabic + 64kbps Urdu) in parallel batches of 8
-    // Resumes cleanly from exact missing files!
-    let audioSurahsDone = BUNDLED_SURAH_NUMBERS.size;
-
-    for (const sNum of surahOrder) {
-      if (signal.aborted) return;
-      if (!navigator.onLine) {
-        const paused: AutoSyncProgress = {
-          status: 'paused-offline',
-          phase: 'audio',
-          completedItems: completed,
-          totalItems: grandTotal,
-          audioCompletedSurahs: audioSurahsDone,
-          currentSurah: sNum,
-          bytesCached,
-          updatedAt: Date.now(),
-        };
-        emit(paused);
-        await saveProgressDB(paused);
-        return;
-      }
-
-      const surah = await loadSurah(sNum);
-      let surahHadMissing = false;
-
+    for (const surah of surahs) {
       for (const ed of editions) {
-        let edBytes = 0;
-        for (let i = 0; i < surah.ayahs.length; i += BATCH_SIZE) {
-          if (signal.aborted) return;
-          if (!navigator.onLine) {
-            const p: AutoSyncProgress = {
-              status: 'paused-offline',
+        if (controller.signal.aborted) return;
+        const res = await downloadSurahAudioOffline(
+          surah,
+          ed,
+          (done, _subTotal, bytes, speedBps) => {
+            emit({
+              ...currentProgress,
+              status: 'syncing',
               phase: 'audio',
-              completedItems: completed,
+              completedItems: completedBase + done,
               totalItems: grandTotal,
-              audioCompletedSurahs: audioSurahsDone,
-              currentSurah: sNum,
-              bytesCached,
+              currentSurah: surah.number,
+              bytesCached: bytesBase + bytes,
+              speedBps,
               updatedAt: Date.now(),
-            };
-            emit(p);
-            await saveProgressDB(p);
-            return;
-          }
-
-          const batch = surah.ayahs.slice(i, i + BATCH_SIZE);
-          try {
-            const results = await Promise.all(
-              batch.map(async (ayah) => {
-                const url = getRemoteAudioUrl(ed, ayah.n);
-                const match = await audioCache.match(url);
-                if (match) return { added: false, bytes: 0 };
-                return cacheUrlIfMissing(audioCache, url, signal);
-              })
-            );
-            for (const r of results) {
-              if (r.added) surahHadMissing = true;
-              edBytes += r.bytes;
-              bytesCached += r.bytes;
-            }
-          } catch (err) {
-            if (signal.aborted) return;
-            if (isQuotaError(err)) {
-              const fullState: AutoSyncProgress = {
-                status: 'storage-full',
-                phase: 'audio',
-                completedItems: completed,
-                totalItems: grandTotal,
-                audioCompletedSurahs: audioSurahsDone,
-                currentSurah: sNum,
-                bytesCached,
-                updatedAt: Date.now(),
-              };
-              emit(fullState);
-              await saveProgressDB(fullState);
-              return;
-            }
-            const paused: AutoSyncProgress = {
-              status: 'paused-offline',
-              phase: 'audio',
-              completedItems: completed,
-              totalItems: grandTotal,
-              audioCompletedSurahs: audioSurahsDone,
-              currentSurah: sNum,
-              bytesCached,
-              updatedAt: Date.now(),
-            };
-            emit(paused);
-            await saveProgressDB(paused);
-            return;
-          }
-
-          completed += batch.length;
-          emit({
-            status: 'syncing',
-            phase: 'audio',
-            completedItems: completed,
-            totalItems: grandTotal,
-            audioCompletedSurahs: audioSurahsDone,
-            currentSurah: sNum,
-            bytesCached,
-            updatedAt: Date.now(),
-          });
-        }
-
-        if (surahHadMissing && edBytes > 0) {
-          await saveAudioDownloadRecord({
-            id: `${sNum}:${ed}`,
-            surah: sNum,
-            edition: ed,
-            count: surah.ayahs.length,
-            bytes: edBytes,
-            downloadedAt: Date.now(),
-          });
-        }
+            });
+          },
+          controller.signal
+        );
+        completedBase += surah.ayahs.length;
+        bytesBase += res.bytes;
       }
-
-      audioSurahsDone++;
-      const progressSnap: AutoSyncProgress = {
-        status: 'syncing',
-        phase: 'audio',
-        completedItems: completed,
-        totalItems: grandTotal,
-        audioCompletedSurahs: audioSurahsDone,
-        currentSurah: sNum,
-        bytesCached,
-        updatedAt: Date.now(),
-      };
-      emit(progressSnap);
-      await saveProgressDB(progressSnap);
+      await refreshSavedAudioCount();
     }
 
-    const doneState: AutoSyncProgress = {
+    emit({
+      ...currentProgress,
       status: 'complete',
       phase: 'done',
       completedItems: grandTotal,
       totalItems: grandTotal,
-      audioCompletedSurahs: 114,
-      currentSurah: 0,
-      bytesCached,
+      speedBps: 0,
       updatedAt: Date.now(),
-    };
-    emit(doneState);
-    await saveProgressDB(doneState);
-  } catch {
-    if (!signal.aborted) {
+    });
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') {
       emit({
         ...currentProgress,
-        status: 'paused-offline',
+        status: 'idle',
+        speedBps: 0,
+        updatedAt: Date.now(),
+      });
+    } else {
+      const isQuota =
+        err &&
+        typeof err === 'object' &&
+        (err as { name?: string }).name === 'QuotaExceededError';
+      emit({
+        ...currentProgress,
+        status: isQuota ? 'storage-full' : 'paused-offline',
+        speedBps: 0,
         updatedAt: Date.now(),
       });
     }
   } finally {
-    running = false;
-    abortController = null;
+    packRunning = false;
+    activeAbort = null;
+    await refreshSavedAudioCount();
   }
 }
 
-/**
- * Starts automatic background offline syncing once per app session.
- * Automatically pauses when offline and resumes from the exact file when online again.
- */
-export async function startAutoOfflineSync(): Promise<void> {
-  if (initialized) return;
-  initialized = true;
-
-  const saved = await loadProgressDB();
-  if (saved) {
-    emit(saved);
-    if (saved.status === 'complete') {
-      return;
-    }
-  }
-
-  window.addEventListener('offline', () => {
-    abortController?.abort();
-    running = false;
-    emit({
-      ...currentProgress,
-      status: currentProgress.status === 'complete' ? 'complete' : 'paused-offline',
-      updatedAt: Date.now(),
-    });
-  });
-
-  window.addEventListener('online', () => {
-    if (currentProgress.status !== 'complete' && currentProgress.status !== 'storage-full') {
-      // Slight delay lets mobile network stabilize before resuming
-      window.setTimeout(() => {
-        runSyncLoop().catch(() => {});
-      }, 1500);
-    }
-  });
-
-  // Gentle startup delay so initial UI render stays instant
-  window.setTimeout(() => {
-    runSyncLoop().catch(() => {});
-  }, 1800);
-}
+export { refreshSavedAudioCount };

@@ -41,13 +41,13 @@ export const AboutView: React.FC<AboutViewProps> = ({ t, lang }) => {
       {/* Developer Attribution Card */}
       <section className="rounded-3xl bg-[#043628] text-white p-6 sm:p-10 flex flex-col sm:flex-row items-center gap-6 sm:gap-8">
         {/* Developer Portrait */}
-        <div className="relative h-32 w-32 sm:h-36 sm:w-36 rounded-full border-[3px] border-[#d4af37] bg-[#094a37] flex items-center justify-center overflow-hidden shrink-0 shadow-[0_12px_32px_rgba(0,0,0,0.3)]">
+        <div className="relative h-32 w-32 sm:h-36 sm:w-36 rounded-full border-[3px] border-[#d4af37] bg-gradient-to-b from-[#edf6f1] to-[#c4ded2] flex items-center justify-center overflow-hidden shrink-0 shadow-[0_12px_32px_rgba(0,0,0,0.3)]">
           {DEVELOPER_INFO.photoUrl ? (
             <img
               src={DEVELOPER_INFO.photoUrl}
               alt={DEVELOPER_INFO.nameEn}
               referrerPolicy="no-referrer"
-              className="h-full w-full object-cover object-top"
+              className="h-full w-full object-cover object-top scale-105"
             />
           ) : (
             <span className="font-display-en text-3xl sm:text-4xl font-semibold text-[#f3dc97] tracking-wide">

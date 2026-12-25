@@ -21,6 +21,7 @@ export type AudioPlaybackMode =
   | 'en-only';
 
 export type QariId =
+  | 'ar.hudhaify'
   | 'ar.alafasy'
   | 'ar.husary'
   | 'ar.minshawi'

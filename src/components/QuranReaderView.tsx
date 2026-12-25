@@ -40,6 +40,7 @@ import {
   ENGLISH_AUDIO_EDITION,
   QARI_EDITIONS,
   URDU_AUDIO_EDITION,
+  cacheAudioInBackground,
   resolveAyahAudioUrl,
 } from '../lib/audio';
 
@@ -211,7 +212,8 @@ export const QuranReaderView: React.FC<QuranReaderViewProps> = ({
   const handlePlaySingleTrack = async (
     surahNum: number,
     globalAyah: number,
-    editionId: string
+    editionId: string,
+    ayahInSurah: number
   ) => {
     const key = `${globalAyah}:${editionId}`;
     if (playingKey === key) {
@@ -224,7 +226,15 @@ export const QuranReaderView: React.FC<QuranReaderViewProps> = ({
     setPlayingKey(key);
 
     try {
-      const resolved = await resolveAyahAudioUrl(surahNum, globalAyah, editionId);
+      const resolved = await resolveAyahAudioUrl(
+        surahNum,
+        globalAyah,
+        editionId,
+        ayahInSurah
+      );
+      if (resolved.source === 'network') {
+        cacheAudioInBackground(editionId, globalAyah, surahNum, ayahInSurah);
+      }
       if (resolved.revoke) revokeRef.current = resolved.revoke;
 
       if (!audioRef.current) {
@@ -1009,7 +1019,8 @@ export const QuranReaderView: React.FC<QuranReaderViewProps> = ({
                         handlePlaySingleTrack(
                           surahData.number,
                           ayah.n,
-                          settings.selectedQari
+                          settings.selectedQari,
+                          ayah.i
                         )
                       }
                       className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 min-h-[40px] text-xs font-medium transition-colors cursor-pointer ${
@@ -1036,7 +1047,8 @@ export const QuranReaderView: React.FC<QuranReaderViewProps> = ({
                         handlePlaySingleTrack(
                           surahData.number,
                           ayah.n,
-                          URDU_AUDIO_EDITION.id
+                          URDU_AUDIO_EDITION.id,
+                          ayah.i
                         )
                       }
                       className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 min-h-[40px] text-xs font-medium transition-colors cursor-pointer ${
@@ -1063,7 +1075,8 @@ export const QuranReaderView: React.FC<QuranReaderViewProps> = ({
                         handlePlaySingleTrack(
                           surahData.number,
                           ayah.n,
-                          ENGLISH_AUDIO_EDITION.id
+                          ENGLISH_AUDIO_EDITION.id,
+                          ayah.i
                         )
                       }
                       className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 min-h-[40px] text-xs font-medium transition-colors cursor-pointer ${

@@ -5,17 +5,28 @@ import {
   Smartphone,
   FileJson,
   HardDrive,
+  Download,
+  X,
 } from 'lucide-react';
 import {
   AppSettings,
   Language,
+  QariId,
   QuranMeta,
   ThemeMode,
 } from '../types';
 import { Translations } from '../lib/i18n';
-import { formatBytes } from '../lib/audio';
+import {
+  QARI_EDITIONS,
+  URDU_AUDIO_EDITION,
+  formatBytes,
+  formatSpeed,
+  isFullOfflinePackReady,
+} from '../lib/audio';
 import {
   AutoSyncProgress,
+  cancelActiveOfflineDownload,
+  downloadSurahPack,
   subscribeAutoSync,
 } from '../lib/autoOfflineSync';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -38,6 +49,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [syncProgress, setSyncProgress] = useState<AutoSyncProgress | null>(
     null
   );
+  const [packQari, setPackQari] = useState<QariId>('ar.alafasy');
   const [manifestJson, setManifestJson] = useState<string | null>(null);
 
   useEffect(() => {
@@ -148,60 +160,151 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
 
-        {/* Verified Offline Datasets & Automatic Background Sync Status */}
+        {/* Offline Audio & Verified Datasets */}
         <section className="rounded-2xl bg-white dark:bg-[#0d241d] border border-[#dce4e0] dark:border-[#1c3d32] p-5 sm:p-6 space-y-4">
           <div className="flex items-center gap-2">
             <HardDrive className="h-5 w-5 text-[#065f46] dark:text-[#d4af37]" />
             <h2 className="text-base font-semibold text-[#0c1f19] dark:text-[#edf3f0]">
-              {isUr
-                ? 'خودکار آف لائن محفوظ نظام'
-                : 'Automatic Offline Sync'}
+              {isUr ? 'تیز رفتار آف لائن آڈیو نظام' : 'Fast Offline Audio'}
             </h2>
           </div>
 
           <p className="text-xs sm:text-sm text-[#546d64] dark:text-[#9cb5ab] leading-relaxed">
-            {isUr
-              ? 'قرآن پاک کا متن، ترجمے، لفظ بہ لفظ معانی اور آڈیو خودبخود پس منظر میں محفوظ ہوتے رہتے ہیں۔ انٹرنیٹ بند ہونے پر ڈاؤن لوڈ رک جاتا ہے اور انٹرنیٹ آنے پر وہیں سے دوبارہ شروع ہو جاتا ہے۔'
-              : 'Quran text, translations, word-by-word meanings, and Surah audio automatically sync in the background. Downloads pause if you go offline and resume automatically once reconnected.'}
+            {isFullOfflinePackReady()
+              ? isUr
+                ? 'مکمل 114 سورتیں (علی الحذیفی 32 kbps عربی تلاوت) اس APK کے اندر پہلے سے محفوظ ہیں — بغیر انٹرنیٹ فوراً چلیں گی۔ اردو ترجمہ آڈیو اور دوسرے قاری آن لائن چلتے ہی خودبخود محفوظ ہوتے رہیں گے۔'
+                : 'All 114 Surahs (Ali Al-Hudhaify 32 kbps Arabic recitation) are pre-bundled inside this APK for instant offline playback. Urdu translation audio and other reciters stream and cache automatically when online.'
+              : isUr
+              ? 'ایپ کو تیز اور ہلکا رکھنے کے لیے 830 MB آڈیو شروعات میں خودکار ڈاؤن لوڈ نہیں ہوتا۔ جو بھی سورت آپ آن لائن سنیں گے وہ فوراً چلے گی اور خودبخود آف لائن محفوظ ہوتی جائے گی۔ چاہیں تو نیچے سے 5 مشہور سورتیں ایک کلک میں تیز رفتاری سے محفوظ کریں۔'
+              : 'To keep the app fast on startup, we do not auto-download 830 MB at launch. Any Surah you play online streams instantly and saves automatically for offline replay. You can also download 5 popular Surahs below with one tap.'}
           </p>
 
-          {syncProgress && syncProgress.totalItems > 0 && (
-            <div className="rounded-xl bg-[#f4f7f5] dark:bg-[#091c16] border border-[#e3eae6] dark:border-[#1c3d32] p-4 space-y-2">
-              <div className="flex items-center justify-between text-xs sm:text-sm font-medium text-[#0c1f19] dark:text-[#edf3f0]">
-                <span>
-                  {syncProgress.status === 'complete'
-                    ? isUr
-                      ? 'مکمل قرآن اور آڈیو آف لائن محفوظ ہیں'
-                      : 'Complete offline library ready'
-                    : syncProgress.status === 'paused-offline'
-                    ? isUr
-                      ? 'انٹرنیٹ کا انتظار — واپس آنے پر جاری ہوگا'
-                      : 'Paused offline — will resume automatically'
-                    : syncProgress.status === 'storage-full'
-                    ? isUr
-                      ? 'آلے کی اسٹوریج بھر گئی ہے'
-                      : 'Device storage full'
-                    : isUr
-                    ? `آف لائن تیاری جاری ہے (${syncProgress.audioCompletedSurahs}/114 سورتیں)`
-                    : `Syncing automatically (${syncProgress.audioCompletedSurahs}/114 Surahs)`}
+          <div className="rounded-xl bg-[#f4f7f5] dark:bg-[#091c16] border border-[#e3eae6] dark:border-[#1c3d32] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+              <span className="font-medium text-[#0c1f19] dark:text-[#edf3f0]">
+                {isUr
+                  ? `آف لائن محفوظ سورتیں: ${syncProgress?.audioCompletedSurahs || 4} / 114`
+                  : `Saved offline Surahs: ${syncProgress?.audioCompletedSurahs || 4} / 114`}
+              </span>
+              {syncProgress && syncProgress.bytesCached > 0 && (
+                <span className="tabular-nums text-[#546d64] dark:text-[#9cb5ab]">
+                  {formatBytes(syncProgress.bytesCached)}
                 </span>
-                <span className="tabular-nums text-[#065f46] dark:text-[#d4af37]">
-                  {pct}%
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-[#dce7e2] dark:bg-[#17362c] overflow-hidden">
-                <div
-                  className="h-full bg-[#065f46] dark:bg-[#d4af37] transition-all duration-300"
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-              {syncProgress.bytesCached > 0 && (
-                <p className="text-xs text-[#546d64] dark:text-[#9cb5ab] tabular-nums">
-                  {t.settings.storageUsed}: {formatBytes(syncProgress.bytesCached)}
-                </p>
               )}
             </div>
-          )}
+
+            {isFullOfflinePackReady() && (
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-[#065f46] dark:text-[#6ee7b7]">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>
+                  {isUr
+                    ? 'تمام 114 سورتیں (علی الحذیفی) پہلے سے آف لائن محفوظ ہیں — کسی اور قاری کے لیے نیچے سے منتخب کریں۔'
+                    : 'All 114 Surahs (Ali Al-Hudhaify) are built in offline — pick any other Qari below to download.'}
+                </span>
+              </div>
+            )}
+
+            {syncProgress?.status === 'syncing' ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs text-[#065f46] dark:text-[#6ee7b7] tabular-nums">
+                  <span>
+                    {isUr
+                      ? `ڈاؤن لوڈ جاری ہے (سورہ ${syncProgress.currentSurah})`
+                      : `Downloading Surah ${syncProgress.currentSurah}`}
+                    {syncProgress.speedBps > 0
+                      ? ` · ${formatSpeed(syncProgress.speedBps)}`
+                      : ''}
+                  </span>
+                  <span>{pct}%</span>
+                </div>
+                <div className="h-2 rounded-full bg-[#dce7e2] dark:bg-[#17362c] overflow-hidden">
+                  <div
+                    className="h-full bg-[#065f46] dark:bg-[#d4af37] transition-all duration-300"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={cancelActiveOfflineDownload}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4e0] dark:border-[#1c3d32] px-3.5 min-h-[38px] text-xs font-medium text-[#546d64] dark:text-[#9cb5ab] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>{t.common.cancel}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3 pt-1">
+                <div className="space-y-1.5">
+                  <label className="block text-xs text-[#546d64] dark:text-[#9cb5ab]">
+                    {isUr
+                      ? 'کسی اور قاری کی آواز آف لائن ڈاؤن لوڈ کرنے کے لیے منتخب کریں'
+                      : 'Choose another Qari to download offline'}
+                  </label>
+                  <select
+                    value={packQari}
+                    onChange={(e) => setPackQari(e.target.value as QariId)}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#0d241d] border border-[#dce4e0] dark:border-[#1c3d32] text-sm text-[#0c1f19] dark:text-[#edf3f0]"
+                  >
+                    {Object.values(QARI_EDITIONS)
+                      .filter(
+                        (q) =>
+                          !(isFullOfflinePackReady() && q.id === 'ar.hudhaify')
+                      )
+                      .map((q) => (
+                        <option key={q.id} value={q.id}>
+                          {isUr ? q.labelUr : q.label}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadSurahPack(undefined, [
+                      packQari,
+                      URDU_AUDIO_EDITION.id,
+                    ])
+                  }
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#065f46] text-white px-4 min-h-[42px] text-xs sm:text-sm font-medium hover:bg-[#047857] cursor-pointer"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>
+                    {isUr
+                      ? '5 مشہور سورتیں ڈاؤن لوڈ کریں (اردو ترجمے سمیت)'
+                      : 'Download 5 Popular Surahs (with Urdu)'}
+                  </span>
+                </button>
+                <p className="text-[11px] text-[#546d64] dark:text-[#9cb5ab]">
+                  {isUr
+                    ? 'کسی ایک سورت کو کسی بھی قاری کی آواز میں آف لائن کرنے کے لیے آڈیو پلیئر کھول کر وہ قاری منتخب کریں اور ڈاؤن لوڈ بٹن دبائیں۔'
+                    : 'To save any specific Surah in another Qari’s voice, open Audio Player, select that Qari, and tap Download.'}
+                </p>
+                {syncProgress?.status === 'complete' &&
+                  !isFullOfflinePackReady() && (
+                    <p className="text-xs text-[#065f46] dark:text-[#6ee7b7]">
+                      {isUr
+                        ? 'منتخب سورتیں کامیابی سے آف لائن محفوظ ہو گئیں۔'
+                        : 'Selected Surahs saved offline successfully.'}
+                    </p>
+                  )}
+                {syncProgress?.status === 'paused-offline' && (
+                  <p className="text-xs text-[#991b1b] dark:text-[#fca5a5]">
+                    {isUr
+                      ? 'انٹرنیٹ کنکشن دستیاب نہیں۔ کنکشن آنے پر دوبارہ دبائیں۔'
+                      : 'No internet connection. Please reconnect and try again.'}
+                  </p>
+                )}
+                {syncProgress?.status === 'storage-full' && (
+                  <p className="text-xs text-[#991b1b] dark:text-[#fca5a5]">
+                    {isUr
+                      ? 'آلے کی اسٹوریج بھر گئی ہے۔'
+                      : 'Device storage is full.'}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
 
           <div className="space-y-3 text-sm pt-2">
             {[

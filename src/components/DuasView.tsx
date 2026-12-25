@@ -3,18 +3,25 @@ import { Copy, Check, Volume2, Square } from 'lucide-react';
 import { DuaItem, Language } from '../types';
 import { Translations } from '../lib/i18n';
 import { DAILY_DUAS } from '../data/duas';
-import { resolveAyahAudioUrl } from '../lib/audio';
+import {
+  cacheAudioInBackground,
+  getDefaultQariId,
+  resolveAyahAudioUrl,
+} from '../lib/audio';
 
 interface DuasViewProps {
   t: Translations;
   lang: Language;
 }
 
-// Map Quranic Duas to their verified global Ayah number in AlQuran Cloud (quran-uthmani)
-const VERIFIED_QURAN_DUA_AUDIO: Record<string, { surah: number; globalAyah: number }> = {
-  'daily-1': { surah: 2, globalAyah: 208 }, // 2:201 Rabbana atina
-  'daily-2': { surah: 20, globalAyah: 2462 }, // 20:114 Rabbi zidni ilma
-  'daily-3': { surah: 17, globalAyah: 2053 }, // 17:24 Rabbirhamhuma
+// Map Quranic Duas to their verified Surah, Ayah, and global Ayah number
+const VERIFIED_QURAN_DUA_AUDIO: Record<
+  string,
+  { surah: number; ayah: number; globalAyah: number }
+> = {
+  'daily-1': { surah: 2, ayah: 201, globalAyah: 208 }, // 2:201 Rabbana atina
+  'daily-2': { surah: 20, ayah: 114, globalAyah: 2462 }, // 20:114 Rabbi zidni ilma
+  'daily-3': { surah: 17, ayah: 24, globalAyah: 2053 }, // 17:24 Rabbirhamhuma
 };
 
 type CategoryFilter = 'all' | DuaItem['category'];
@@ -82,11 +89,21 @@ export const DuasView: React.FC<DuasViewProps> = ({ t, lang }) => {
     setAudioMsg(null);
     setPlayingId(duaId);
     try {
+      const duaQari = getDefaultQariId();
       const resolved = await resolveAyahAudioUrl(
         mapping.surah,
         mapping.globalAyah,
-        'ar.alafasy'
+        duaQari,
+        mapping.ayah
       );
+      if (resolved.source === 'network') {
+        cacheAudioInBackground(
+          duaQari,
+          mapping.globalAyah,
+          mapping.surah,
+          mapping.ayah
+        );
+      }
       if (resolved.revoke) revokeRef.current = resolved.revoke;
       if (!audioRef.current) audioRef.current = new Audio();
       audioRef.current.src = resolved.url;

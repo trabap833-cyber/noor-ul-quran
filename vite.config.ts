@@ -57,7 +57,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,jpg}'],
-          globIgnores: ['data/wbw/**', 'data/surahs/**', 'audio/**'],
+          globIgnores: ['data/wbw/**', 'data/surahs/**', 'audio/**', 'assets/aistudio/**'],
           runtimeCaching: [
             {
               urlPattern: /\/data\/.*\.json$/i,

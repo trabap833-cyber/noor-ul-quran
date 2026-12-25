@@ -36,11 +36,14 @@ import {
   cacheAudioInBackground,
   downloadSurahAudioOffline,
   formatBytes,
+  formatSpeed,
+  getDefaultQariId,
   isBundledLocalAudio,
+  isFullOfflinePackReady,
   removeSurahAudioOffline,
   resolveAyahAudioUrl,
 } from '../lib/audio';
-import { AutoSyncProgress, subscribeAutoSync } from '../lib/autoOfflineSync';
+import { refreshSavedAudioCount } from '../lib/autoOfflineSync';
 
 interface AudioPlayerViewProps {
   t: Translations;
@@ -64,8 +67,10 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
   const [selectedSurahNum, setSelectedSurahNum] = useState<number>(
     initialSurah || 1
   );
-  const [qari, setQari] = useState<QariId>('ar.alafasy');
-  const [mode, setMode] = useState<AudioPlaybackMode>('ar-ur');
+  const [qari, setQari] = useState<QariId>(() => getDefaultQariId());
+  const [mode, setMode] = useState<AudioPlaybackMode>(() =>
+    isFullOfflinePackReady() ? 'ar-only' : 'ar-ur'
+  );
   const [speed, setSpeed] = useState<number>(1);
   const [surahData, setSurahData] = useState<SurahFull | null>(null);
   const [loadingSurah, setLoadingSurah] = useState(true);
@@ -84,14 +89,14 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
   // Offline download manager for selected Surah
   const [downloads, setDownloads] = useState<DownloadedAudioRecord[]>([]);
   const [downloading, setDownloading] = useState(false);
-  const [dlProgress, setDlProgress] = useState({ done: 0, total: 0, bytes: 0 });
+  const [dlProgress, setDlProgress] = useState({
+    done: 0,
+    total: 0,
+    bytes: 0,
+    speedBps: 0,
+  });
   const [dlError, setDlError] = useState<string | null>(null);
-  const [autoSync, setAutoSync] = useState<AutoSyncProgress | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    return subscribeAutoSync((p) => setAutoSync(p));
-  }, []);
 
   // Refs for gapless race-free sequential playback
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -299,7 +304,8 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
       const resolved = await resolveAyahAudioUrl(
         sData.number,
         ayah.n,
-        editionId
+        editionId,
+        ayah.i
       );
       if (mySession !== sessionIdRef.current) {
         resolved.revoke?.();
@@ -308,7 +314,7 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
       if (resolved.revoke) revokeRef.current = resolved.revoke;
       setAudioSource(resolved.source);
       if (resolved.source === 'network') {
-        cacheAudioInBackground(editionId, ayah.n);
+        cacheAudioInBackground(editionId, ayah.n, sData.number, ayah.i);
       }
 
       if (!audioRef.current) {
@@ -485,18 +491,19 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
     let baseDone = 0;
     let totalBytes = 0;
 
-    setDlProgress({ done: 0, total: totalFiles, bytes: 0 });
+    setDlProgress({ done: 0, total: totalFiles, bytes: 0, speedBps: 0 });
 
     try {
       for (const ed of toDownload) {
         const res = await downloadSurahAudioOffline(
           surahData,
           ed,
-          (done, _subTotal, bytes) => {
+          (done, _subTotal, bytes, speedBps) => {
             setDlProgress({
               done: baseDone + done,
               total: totalFiles,
               bytes: totalBytes + bytes,
+              speedBps,
             });
           },
           controller.signal
@@ -506,6 +513,7 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
       }
       const updated = await loadAudioDownloadRecords();
       setDownloads(updated);
+      refreshSavedAudioCount().catch(() => {});
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setDlError(t.audio.errorLoadingAudio);
@@ -524,6 +532,7 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
       }
     }
     setDownloads(await loadAudioDownloadRecords());
+    refreshSavedAudioCount().catch(() => {});
   };
 
   const currentAyah = surahData?.ayahs[ayahIndex] || null;
@@ -818,6 +827,9 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
                 <p className="text-xs text-[#546d64] dark:text-[#9cb5ab] tabular-nums">
                   {t.audio.downloading} {dlProgress.done} / {dlProgress.total} ·{' '}
                   {formatBytes(dlProgress.bytes)}
+                  {dlProgress.speedBps > 0
+                    ? ` · ${formatSpeed(dlProgress.speedBps)}`
+                    : ''}
                 </p>
               </div>
             )}
@@ -826,19 +838,6 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
               <p className="text-xs text-[#991b1b] dark:text-[#fca5a5]">
                 {dlError}
               </p>
-            )}
-
-            {autoSync && autoSync.status === 'syncing' && (
-              <div className="pt-2 border-t border-[#ebf0ed] dark:border-[#19362c] flex items-center justify-between gap-3 text-xs text-[#065f46] dark:text-[#6ee7b7]">
-                <span>
-                  {lang === 'ur'
-                    ? `خودکار آف لائن آڈیو ڈاؤن لوڈ جاری ہے (سورہ ${autoSync.currentSurah || 1} · ${autoSync.audioCompletedSurahs}/114 سورتیں محفوظ)`
-                    : `Auto-downloading offline audio in background (Surah ${autoSync.currentSurah || 1} · ${autoSync.audioCompletedSurahs}/114 saved)`}
-                </span>
-                <span className="tabular-nums font-medium shrink-0">
-                  {formatBytes(autoSync.bytesCached)}
-                </span>
-              </div>
             )}
           </div>
         </section>
@@ -859,7 +858,7 @@ export const AudioPlayerView: React.FC<AudioPlayerViewProps> = ({
                   <option key={s.number} value={s.number}>
                     {s.number}. {s.englishName} — {s.name.replace('سُورَةُ ', '')}{' '}
                     ({s.numberOfAyahs})
-                    {BUNDLED_SURAH_NUMBERS.has(s.number) ? ' ★' : ''}
+                    {BUNDLED_SURAH_NUMBERS.has(s.number) || isFullOfflinePackReady() ? ' ★' : ''}
                   </option>
                 ))}
               </select>

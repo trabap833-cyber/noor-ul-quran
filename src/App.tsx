@@ -21,6 +21,7 @@ import {
   loadSettings,
   saveSettings,
 } from './lib/storage';
+import { initFullOfflineAudioManifest } from './lib/audio';
 import { startAutoOfflineSync } from './lib/autoOfflineSync';
 import { NavigationShell } from './components/NavigationShell';
 import { HomeView } from './components/HomeView';
@@ -86,30 +87,71 @@ export default function App() {
     }
   }, [settings.theme]);
 
-  // Hydrate all local offline data from IndexedDB on startup
+  // Hydrate all local offline data with strict timeouts so APK startup is always instant
   useEffect(() => {
+    let cancelled = false;
+
+    const withFallback = <T,>(promise: Promise<T>, fallback: T, ms = 2500): Promise<T> =>
+      Promise.race([
+        promise.catch(() => fallback),
+        new Promise<T>((resolve) => window.setTimeout(() => resolve(fallback), ms)),
+      ]);
+
+    const loadMetaFast = async (): Promise<QuranMeta> => {
+      try {
+        return await Promise.race([
+          loadQuranMeta(),
+          new Promise<QuranMeta>((_, reject) =>
+            window.setTimeout(() => reject(new Error('timeout')), 1800)
+          ),
+        ]);
+      } catch {
+        const res = await fetch('/data/meta.json');
+        if (!res.ok) throw new Error('Failed to load meta.json');
+        return (await res.json()) as QuranMeta;
+      }
+    };
+
     Promise.all([
-      loadSettings(),
-      loadQuranMeta(),
-      loadBookmarks(),
-      loadNotes(),
-      loadHistory(),
-      loadLastRead(),
+      loadMetaFast(),
+      initFullOfflineAudioManifest().catch(() => false),
     ])
-      .then(([savedSettings, qMeta, bm, nt, hist, lr]) => {
-        setSettings(savedSettings);
+      .then(([qMeta]) => {
+        if (cancelled) return;
         setMeta(qMeta);
-        setBookmarks(bm);
-        setNotes(nt);
-        setHistory(hist);
-        setLastRead(lr);
         setLoading(false);
+
+        // Hydrate user records in parallel without blocking the first paint
+        Promise.all([
+          withFallback(loadSettings(), DEFAULT_APP_SETTINGS),
+          withFallback(loadBookmarks(), []),
+          withFallback(loadNotes(), []),
+          withFallback(loadHistory(), []),
+          withFallback(loadLastRead(), null),
+        ]).then(([savedSettings, bm, nt, hist, lr]) => {
+          if (cancelled) return;
+          setSettings(savedSettings);
+          setBookmarks(bm);
+          setNotes(nt);
+          setHistory(hist);
+          setLastRead(lr);
+        });
+
         startAutoOfflineSync().catch(() => {});
       })
       .catch(() => {
-        setBootError('Unable to load local Quran dataset.');
+        if (cancelled) return;
+        setBootError(
+          settings.language === 'en'
+            ? 'Unable to load local Quran dataset.'
+            : 'مقامی قرآن ڈیٹا لوڈ نہ ہو سکا۔'
+        );
         setLoading(false);
       });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const updateSettings = (next: AppSettings) => {

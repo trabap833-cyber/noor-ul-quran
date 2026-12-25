@@ -19,7 +19,7 @@ export const DEVELOPER_INFO: DeveloperInfo = {
   roleEn: 'Developed by ABDULLAH CHEEMA',
   roleUr: 'ڈیولپڈ بائے عبداللہ چیمہ',
   photoUrl:
-    '/assets/aistudio/file_00000000aeb49208a6156e82cc7b87c8_ced2b950.png',
+    '/assets/aistudio/file_00000000243492118d5213b9e44e7a36_264e1c18.png',
   whatsappNumber: '923054337813',
   whatsappDisplay: '0305-4337813',
   email: 'imshaka91@gmail.com',

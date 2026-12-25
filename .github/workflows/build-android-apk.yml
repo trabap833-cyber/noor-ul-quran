@@ -10,7 +10,7 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -33,13 +33,17 @@ jobs:
       - name: Build production web app
         run: npm run build
 
-      - name: Verify web build output
+      - name: Bundle complete 114-Surah offline audio (32 kbps Ali Al-Hudhaify)
+        run: node scripts/download-full-offline-audio.mjs
+
+      - name: Verify web build & offline audio bundle
         run: |
           test -f dist/index.html
           test -f dist/data/quran-complete.json
           test -d dist/data/surahs
           test -d dist/data/wbw
-          test -d dist/audio
+          test -f dist/audio/ar.hudhaify/manifest.json
+          du -sh dist/ dist/audio/ar.hudhaify/
 
       - name: Install Capacitor 7 Android tooling
         run: |
@@ -56,30 +60,14 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure Android permissions and app name
+      - name: Configure Android permissions, app name, launcher icons, and noCompress
         run: node scripts/setup-android-manifest.mjs
 
-      - name: Set app launcher icons from Noor-ul-Quran icon
+      - name: Verify Noor-ul-Quran launcher icons installed
         run: |
-          if command -v convert >/dev/null 2>&1 && [ -f "public/pwa-512x512.png" ]; then
-            for pair in "mipmap-mdpi:48" "mipmap-hdpi:72" "mipmap-xhdpi:96" "mipmap-xxhdpi:144" "mipmap-xxxhdpi:192"; do
-              dir="android/app/src/main/res/${pair%%:*}"
-              size="${pair##*:}"
-              mkdir -p "$dir"
-              convert public/pwa-512x512.png -resize "${size}x${size}" "$dir/ic_launcher.png"
-              convert public/pwa-512x512.png -resize "${size}x${size}" "$dir/ic_launcher_round.png"
-            done
-            for pair in "mipmap-mdpi:108" "mipmap-hdpi:162" "mipmap-xhdpi:216" "mipmap-xxhdpi:324" "mipmap-xxxhdpi:432"; do
-              dir="android/app/src/main/res/${pair%%:*}"
-              size="${pair##*:}"
-              inner=$((size * 70 / 100))
-              mkdir -p "$dir"
-              convert public/pwa-512x512.png -resize "${inner}x${inner}" -gravity center -background "#064e3b" -extent "${size}x${size}" "$dir/ic_launcher_foreground.png"
-            done
-            echo "Launcher icons generated."
-          else
-            echo "Skipping icon resize (ImageMagick not found)."
-          fi
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
+          test -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
 
       - name: Accept Android SDK licenses
         run: |

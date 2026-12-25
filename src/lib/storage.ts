@@ -97,40 +97,58 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
 
 // ---------- Quran Meta ----------
 export async function loadQuranMeta(): Promise<QuranMeta> {
-  const db = await getDB();
-  const cached = (await db.get('kv', 'quran-meta')) as QuranMeta | undefined;
-  if (cached && cached.totalSurahs === 114 && cached.totalAyahs === 6236) {
-    return cached;
+  try {
+    const db = await getDB();
+    const cached = (await db.get('kv', 'quran-meta')) as QuranMeta | undefined;
+    if (cached && cached.totalSurahs === 114 && cached.totalAyahs === 6236) {
+      return cached;
+    }
+  } catch {
+    // Fall through to bundled local JSON fetch
   }
   const res = await fetch('/data/meta.json');
   if (!res.ok) throw new Error('Failed to load Quran metadata');
   const meta = (await res.json()) as QuranMeta;
-  await db.put('kv', meta, 'quran-meta');
+  getDB()
+    .then((db) => db.put('kv', meta, 'quran-meta'))
+    .catch(() => {});
   return meta;
 }
 
 // ---------- Per-Surah Loader (RAM-friendly for Android) ----------
 export async function loadSurah(surahNumber: number): Promise<SurahFull> {
-  const db = await getDB();
-  const cached = (await db.get('surahs', surahNumber)) as SurahFull | undefined;
-  if (cached && cached.ayahs && cached.ayahs.length > 0) {
-    return cached;
+  try {
+    const db = await getDB();
+    const cached = (await db.get('surahs', surahNumber)) as SurahFull | undefined;
+    if (cached && cached.ayahs && cached.ayahs.length > 0) {
+      return cached;
+    }
+  } catch {
+    // Fall through to bundled local JSON fetch
   }
   const res = await fetch(`/data/surahs/${surahNumber}.json`);
   if (!res.ok) throw new Error(`Failed to load Surah ${surahNumber}`);
   const data = (await res.json()) as SurahFull;
-  await db.put('surahs', data);
+  getDB()
+    .then((db) => db.put('surahs', data))
+    .catch(() => {});
   return data;
 }
 
 export async function loadSurahWbw(surahNumber: number): Promise<SurahWbwMap> {
-  const db = await getDB();
-  const cached = (await db.get('wbw', surahNumber)) as SurahWbwMap | undefined;
-  if (cached) return cached;
+  try {
+    const db = await getDB();
+    const cached = (await db.get('wbw', surahNumber)) as SurahWbwMap | undefined;
+    if (cached) return cached;
+  } catch {
+    // Fall through to bundled local JSON fetch
+  }
   const res = await fetch(`/data/wbw/${surahNumber}.json`);
   if (!res.ok) return {};
   const data = (await res.json()) as SurahWbwMap;
-  await db.put('wbw', data, surahNumber);
+  getDB()
+    .then((db) => db.put('wbw', data, surahNumber))
+    .catch(() => {});
   return data;
 }
 

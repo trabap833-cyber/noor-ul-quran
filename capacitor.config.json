@@ -7,7 +7,7 @@
   },
   "android": {
     "allowMixedContent": false,
-    "backgroundColor": "#064e3b"
+    "backgroundColor": "#f4f6f5"
   },
   "plugins": {
     "LocalNotifications": {

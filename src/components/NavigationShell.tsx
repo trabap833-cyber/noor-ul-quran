@@ -23,7 +23,12 @@ import { AppView, Language, ThemeMode } from '../types';
 import { Translations } from '../lib/i18n';
 import { useOnlineStatus } from '../lib/usePWAInstall';
 import { DEVELOPER_INFO } from '../config/developer';
-import { AutoSyncProgress, subscribeAutoSync } from '../lib/autoOfflineSync';
+import { formatSpeed } from '../lib/audio';
+import {
+  AutoSyncProgress,
+  cancelActiveOfflineDownload,
+  subscribeAutoSync,
+} from '../lib/autoOfflineSync';
 
 interface ShellProps {
   t: Translations;
@@ -206,43 +211,43 @@ export const NavigationShell: React.FC<ShellProps> = ({
         </div>
       </header>
 
-      {/* Compact visible automatic offline sync bar (shows only while syncing or paused offline) */}
-      {syncProgress &&
-        (syncProgress.status === 'syncing' ||
-          syncProgress.status === 'paused-offline') && (
-          <div className="bg-[#eaf4ef] dark:bg-[#0f2b22] border-b border-[#cde0d7] dark:border-[#1e4639]">
-            <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-1.5 flex items-center justify-between gap-3 text-[11px] sm:text-xs text-[#0b4a38] dark:text-[#d8ede4]">
-              <span className="truncate">
-                {syncProgress.status === 'paused-offline'
-                  ? lang === 'ur'
-                    ? `آف لائن ڈاؤن لوڈ رکا ہوا ہے (${syncProgress.audioCompletedSurahs}/114 سورتیں محفوظ) — انٹرنیٹ آنے پر خودبخود جاری ہوگا`
-                    : `Offline sync paused (${syncProgress.audioCompletedSurahs}/114 Surahs saved) — resumes automatically`
-                  : syncProgress.phase === 'data'
-                  ? lang === 'ur'
-                    ? `قرآن متن اور ترجمے آف لائن محفوظ ہو رہے ہیں... ${syncPct}%`
-                    : `Saving Quran text & translations offline... ${syncPct}%`
-                  : lang === 'ur'
-                  ? `آف لائن آڈیو ڈاؤن لوڈ جاری ہے (سورہ ${syncProgress.currentSurah} · ${syncProgress.audioCompletedSurahs}/114 مکمل)`
-                  : `Downloading offline audio (Surah ${syncProgress.currentSurah} · ${syncProgress.audioCompletedSurahs}/114 done)`}
-              </span>
-              <span className="tabular-nums font-semibold shrink-0">
-                {syncPct}%
-              </span>
-            </div>
-            <div
-              className="h-[3px] w-full bg-[#cfe0d7] dark:bg-[#193b30] overflow-hidden"
-              role="progressbar"
-              aria-valuenow={syncPct}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <div
-                className="h-full bg-[#065f46] dark:bg-[#d4af37] transition-all duration-300"
-                style={{ width: `${syncPct}%` }}
-              />
+      {/* Compact progress bar shown only during active user-initiated audio pack download */}
+      {syncProgress && syncProgress.status === 'syncing' && (
+        <div className="bg-[#eaf4ef] dark:bg-[#0f2b22] border-b border-[#cde0d7] dark:border-[#1e4639]">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-1.5 flex items-center justify-between gap-3 text-[11px] sm:text-xs text-[#0b4a38] dark:text-[#d8ede4]">
+            <span className="truncate">
+              {lang === 'ur'
+                ? `آف لائن آڈیو ڈاؤن لوڈ جاری ہے (سورہ ${syncProgress.currentSurah})`
+                : `Downloading offline audio (Surah ${syncProgress.currentSurah})`}
+              {syncProgress.speedBps > 0
+                ? ` · ${formatSpeed(syncProgress.speedBps)}`
+                : ''}
+            </span>
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="tabular-nums font-semibold">{syncPct}%</span>
+              <button
+                type="button"
+                onClick={cancelActiveOfflineDownload}
+                className="underline cursor-pointer"
+              >
+                {t.common.cancel}
+              </button>
             </div>
           </div>
-        )}
+          <div
+            className="h-[3px] w-full bg-[#cfe0d7] dark:bg-[#193b30] overflow-hidden"
+            role="progressbar"
+            aria-valuenow={syncPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <div
+              className="h-full bg-[#065f46] dark:bg-[#d4af37] transition-all duration-300"
+              style={{ width: `${syncPct}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Non-intrusive offline indicator banner */}
       {!isOnline && (
